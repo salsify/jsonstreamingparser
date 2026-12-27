@@ -193,6 +193,35 @@ JSON
         $this->assertTrue($parserAwareListener->called);
     }
 
+    public function testResumeAfterRepeatedStops(): void
+    {
+        $json = "[[\"first\"],\n[\"second\"]]";
+        $listener = new StopEarlyListener();
+        $parser = new Parser(self::getMemoryStream($json), $listener);
+        $parser->parse();
+        $parser->parse();
+        $this->assertSame(['startDocument', 'startArray', 'startArray'], $listener->order);
+
+        $parser->parse();
+        $this->assertSame(['first'], array_column($listener->positions, 'value'));
+        $parser->parse();
+
+        $uninterrupted = new Parser(self::getMemoryStream($json), $this->listener);
+        $uninterrupted->parse();
+        $this->assertSame($this->listener->order, $listener->order);
+        $this->assertSame($this->listener->positions, $listener->positions);
+    }
+
+    public function testResumeAfterStopAtLineEnding(): void
+    {
+        $listener = new StopEarlyListener();
+        $parser = new Parser(self::getMemoryStream("[\n\"x\"]"), $listener);
+        $parser->parse();
+        $parser->parse();
+
+        $this->assertSame([['value' => 'x', 'line' => 2, 'char' => 3]], $listener->positions);
+    }
+
     public function testStopEarly(): void
     {
         $listener = new StopEarlyListener();

@@ -108,6 +108,11 @@ class Parser
     private $stopParsing = false;
 
     /**
+     * @var array{string, int, bool}|null Buffered line, next byte and whether a line ending was read.
+     */
+    private $pausedLine;
+
+    /**
      * @var int
      */
     private $utfBom = 0;
@@ -140,11 +145,18 @@ class Parser
 
     public function parse(): void
     {
-        $this->lineNumber = 1;
-        $this->charNumber = 1;
-        $eof = false;
+        $this->stopParsing = false;
+        if (null === $this->pausedLine) {
+            $this->lineNumber = 1;
+            $this->charNumber = 1;
+        } else {
+            [$line, $offset, $ended] = $this->pausedLine;
+            $this->pausedLine = null;
+            $this->consumeLine($line, $offset, $ended);
+        }
 
-        while (!feof($this->stream) && !$eof) {
+        $eof = false;
+        while (!$this->stopParsing && !feof($this->stream) && !$eof) {
             $pos = ftell($this->stream);
             // set the underlying streams chunk size, so it delivers according to the request from stream_get_line
             stream_set_chunk_size($this->stream, $this->bufferSize);
@@ -158,23 +170,29 @@ class Parser
             // if we're still at the same place after stream_get_line, we're done
             $eof = ftell($this->stream) === $pos;
 
-            $byteLen = \strlen($line);
-            for ($i = 0; $i < $byteLen; $i++) {
-                if ($this->listener instanceof PositionAwareInterface) {
-                    $this->listener->setFilePosition($this->lineNumber, $this->charNumber);
-                }
-                $this->consumeChar($line[$i]);
-                $this->charNumber++;
+            $this->consumeLine($line, 0, $ended);
+        }
+    }
 
-                if ($this->stopParsing) {
-                    return;
-                }
+    private function consumeLine(string $line, int $offset, bool $ended): void
+    {
+        $byteLen = \strlen($line);
+        for ($i = $offset; $i < $byteLen; $i++) {
+            if ($this->listener instanceof PositionAwareInterface) {
+                $this->listener->setFilePosition($this->lineNumber, $this->charNumber);
             }
+            $this->consumeChar($line[$i]);
+            $this->charNumber++;
 
-            if ($ended) {
-                $this->lineNumber++;
-                $this->charNumber = 1;
+            if ($this->stopParsing) {
+                $this->pausedLine = [$line, $i + 1, $ended];
+                return;
             }
+        }
+
+        if ($ended) {
+            $this->lineNumber++;
+            $this->charNumber = 1;
         }
     }
 
