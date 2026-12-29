@@ -36,4 +36,67 @@ class GeoJsonListenerTest extends TestCase
         $expectedFigures = ['Point', 'LineString', 'Polygon', 'Point'];
         $this->assertSame($expectedFigures, $figures);
     }
+
+    public function testTopLevelArrayEmitsEachCompleteObject(): void
+    {
+        $json = '[
+            {"id":707860,"coord":{"lon":34.283333,"lat":44.549999}},
+            {"id":519188,"coord":{"lon":37.666668,"lat":55.683334}},
+            {"id":1283378,"coord":{"lon":84.633331,"lat":28},"tags":[{"name":"Gorkhā"}]},
+            {"id":1270260,"coord":{"lon":76,"lat":29},"name":"State of Haryāna"}
+        ]';
+        $items = [];
+        $listener = new GeoJsonListener(function ($item) use (&$items): void {
+            $items[] = $item;
+        });
+
+        $this->parse($json, $listener);
+
+        $this->assertSame(json_decode($json, true), $items);
+        $this->assertNull($listener->getJson());
+    }
+
+    public function testReusingListenerAcrossArraysAndFeatureCollections(): void
+    {
+        $items = [];
+        $listener = new GeoJsonListener(function ($item) use (&$items): void {
+            $items[] = $item;
+        });
+
+        $this->parse('[{}]', $listener);
+        $this->assertSame([[]], $items);
+        $this->assertNull($listener->getJson());
+
+        $this->parse('[]', $listener);
+        $this->assertSame([[]], $items);
+        $this->assertSame([], $listener->getJson());
+
+        $this->parse('{"type":"FeatureCollection","features":[{"type":"Feature","id":1}]}', $listener);
+        $this->assertSame([[], ['type' => 'Feature', 'id' => 1]], $items);
+        $this->assertNull($listener->getJson());
+    }
+
+    public function testOnlyDirectObjectsInTheRootArrayAreEmitted(): void
+    {
+        $items = [];
+        $listener = new GeoJsonListener(function ($item) use (&$items): void {
+            $items[] = $item;
+        });
+
+        $this->parse('[null,[{"id":1}],{"id":2,"":false,"0":null}]', $listener);
+
+        $this->assertSame([['id' => 2, '' => false, 0 => null]], $items);
+    }
+
+    private function parse(string $json, GeoJsonListener $listener): void
+    {
+        $stream = fopen('php://memory', 'w+');
+        try {
+            fwrite($stream, $json);
+            rewind($stream);
+            (new Parser($stream, $listener))->parse();
+        } finally {
+            fclose($stream);
+        }
+    }
 }
