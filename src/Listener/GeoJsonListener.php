@@ -24,6 +24,7 @@ class GeoJsonListener implements ListenerInterface
     protected $callback;
 
     private $rootIsArray;
+    private $skippingArray;
 
     /**
      * @param callable $callback
@@ -42,6 +43,7 @@ class GeoJsonListener implements ListenerInterface
     {
         $this->json = null;
         $this->rootIsArray = false;
+        $this->skippingArray = false;
         $this->stack = [];
         $this->level = 0;
         // Key is an array so that we can can remember keys per level to avoid
@@ -66,30 +68,55 @@ class GeoJsonListener implements ListenerInterface
             }
             $this->json = null;
         }
-        $this->stack[] = [];
+        if (!$this->skippingArray) {
+            $this->stack[] = [];
+        }
     }
 
     public function endObject(): void
     {
-        $this->endContainer(true);
+        $this->level--;
+        if ($this->skippingArray) {
+            $this->skippingArray = $this->level > 1;
+
+            return;
+        }
+
+        $obj = array_pop($this->stack);
+        if (!empty($this->stack)) {
+            $this->value($obj);
+
+            return;
+        }
+
+        $this->json = $obj;
+        $itemLevel = $this->rootIsArray ? 1 : 2;
+        if ($itemLevel === $this->level && \is_callable($this->callback)) {
+            \call_user_func($this->callback, $this->json);
+        }
     }
 
     public function startArray(): void
     {
         if (0 === $this->level) {
             $this->rootIsArray = true;
+        } elseif ($this->rootIsArray && 1 === $this->level) {
+            // A direct array is not an object to emit. Track only its nesting depth.
+            $this->skippingArray = true;
         }
         $this->startObject();
     }
 
     public function endArray(): void
     {
-        $this->endContainer(false);
+        $this->endObject();
     }
 
     public function key(string $key): void
     {
-        $this->key[$this->level] = $key;
+        if (!$this->skippingArray) {
+            $this->key[$this->level] = $key;
+        }
     }
 
     /**
@@ -97,6 +124,10 @@ class GeoJsonListener implements ListenerInterface
      */
     public function value($value): void
     {
+        if ($this->skippingArray) {
+            return;
+        }
+
         $obj = array_pop($this->stack);
         if (isset($this->key[$this->level])) {
             $obj[$this->key[$this->level]] = $value;
@@ -109,22 +140,5 @@ class GeoJsonListener implements ListenerInterface
 
     public function whitespace(string $whitespace): void
     {
-    }
-
-    private function endContainer(bool $isObject): void
-    {
-        $this->level--;
-        $obj = array_pop($this->stack);
-        if (!empty($this->stack)) {
-            $this->value($obj);
-
-            return;
-        }
-
-        $this->json = $obj;
-        $isItem = $this->rootIsArray ? ($isObject && 1 === $this->level) : 2 === $this->level;
-        if ($isItem && \is_callable($this->callback)) {
-            \call_user_func($this->callback, $this->json);
-        }
     }
 }

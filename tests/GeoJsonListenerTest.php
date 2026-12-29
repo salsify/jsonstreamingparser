@@ -83,9 +83,30 @@ class GeoJsonListenerTest extends TestCase
             $items[] = $item;
         });
 
-        $this->parse('[null,[{"id":1}],{"id":2,"":false,"0":null}]', $listener);
+        $this->parse('[null,{"id":1},[{"id":2},[{"id":3}]],{"id":4,"":false,"0":null,"data":[{"id":5}]}]', $listener);
 
-        $this->assertSame([['id' => 2, '' => false, 0 => null]], $items);
+        $this->assertSame([
+            ['id' => 1],
+            ['id' => 4, '' => false, 0 => null, 'data' => [['id' => 5]]],
+        ], $items);
+    }
+
+    public function testSkippedArrayIsNotRetainedAsTheCurrentItem(): void
+    {
+        $listener = new GeoJsonListener();
+        $listener->startDocument();
+        $listener->startArray();
+        $listener->startArray();
+        $listener->startObject();
+        $listener->key('id');
+        $listener->value(1);
+        $listener->endObject();
+        $listener->endArray();
+
+        $this->assertNull($listener->getJson());
+
+        $listener->endArray();
+        $listener->endDocument();
     }
 
     private function parse(string $json, GeoJsonListener $listener): void
